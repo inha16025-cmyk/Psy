@@ -72,3 +72,10 @@ test('page size comes from the section settings', () => {
   assert.equal(Math.round(page.widthMm), 210);
   assert.equal(Math.round(page.marginLeftMm), 30);
 });
+
+test('near-white text is drawn dark grey so it stays readable on white paper', () => {
+  const st = parseHeader(HEADER.replace('textColor="#C00000"', 'textColor="#FFFFFF"'));
+  const { html } = renderPreview(sectionXml(p(run(t('라벨'), '1'))), st, new Map());
+  assert.match(html, /color:#555555/);
+  assert.ok(!html.includes('#FFFFFF'));
+});

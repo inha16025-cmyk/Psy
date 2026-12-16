@@ -4,8 +4,14 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  // Checkbox symbols get U+FE0E (text presentation) for display only, never in the data.
+  const CK = /[□■☐☑☒○●◯▢▣]/g;
+  const showText = (s) => esc(s).replace(CK, (c) => `<span class="ck">${c}\uFE0E</span>`);
+  const withVs = (s) => s.replace(CK, (c) => `${c}\uFE0E`);
+  const noVs = (s) => s.replace(/\uFE0E/g, '');
+
   let savedEdits = new Map();
-  const state = { doc: null, name: '', kind: null, edits: new Map(), items: new Map(), order: [], sel: null };
+  const state = { doc: null, name: '', kind: null, edits: new Map(), items: new Map(), order: [], sel: null, styles: null, images: new Map(), view: 'ed' };
 
 
   function notice(text, ok = false) {
@@ -24,7 +30,7 @@
         state.items.set(b.id, { ...b, where });
         state.order.push(b.id);
         const cls = ['p', b.editable ? '' : 'ro', b.text === '' ? 'blank' : ''].join(' ');
-        return `<button type="button" class="${cls}" data-id="${esc(b.id)}">${esc(b.text)}</button>`;
+        return `<button type="button" class="${cls}" data-id="${esc(b.id)}">${showText(b.text)}</button>`;
       }
       if (b.kind === 'table') {
         ctx.tables++;
@@ -46,6 +52,8 @@
     $('doc').hidden = false;
     $('panel').hidden = false;
     $('main').className = 'open';
+    $('views').hidden = state.kind !== 'hwpx';
+    setView('ed');
     $('doc').innerHTML = html;
     $('doc').scrollTop = 0;
     $('fname').textContent = state.name;
@@ -78,16 +86,19 @@
     el?.scrollIntoView({ block: 'nearest' });
     $('where').textContent = item.where;
     const ro = state.kind !== 'hwpx' || !item.editable;
+    const canCheck = state.kind === 'hwpx' && item.checks;
     $('why').hidden = !(ro || item.mixed);
     $('why').textContent = state.kind === 'hwp'
       ? 'HWP 파일은 읽기만 할 수 있어요. 글자를 길게 눌러 복사할 수 있어요.'
       : !item.editable ? item.reason
         : '이 문단은 글자마다 서식이 달라요. 고치면 서식이 첫 부분 하나로 합쳐질 수 있어요.';
     ed.readOnly = ro;
-    ed.value = state.edits.get(id) ?? item.text;
+    ed.value = withVs(state.edits.get(id) ?? item.text);
+    renderChecks();
     $('orig').textContent = item.text || '(빈 줄)';
     $('origWrap').hidden = ro;
-    for (const b of ['tab', 'revert']) $(b).disabled = ro;
+    $('tab').disabled = ro;
+    $('revert').disabled = ro && !canCheck;
     if (focus && !ro) ed.focus({ preventScroll: true });
   }
 
@@ -101,7 +112,7 @@
     else state.edits.set(id, text);
     const el = elFor(id);
     if (el) {
-      el.textContent = text;
+      el.innerHTML = showText(text);
       el.classList.toggle('ed', state.edits.has(id));
       el.classList.toggle('blank', text === '');
     }
@@ -113,7 +124,30 @@
     if (b) select(b.dataset.id);
   });
   $('ed').addEventListener('input', () => {
-    if (state.sel && !$('ed').readOnly) setText(state.sel, $('ed').value);
+    if (state.sel && !$('ed').readOnly) {
+      setText(state.sel, noVs($('ed').value));
+      renderChecks();
+    }
+  });
+
+  // ---- checkbox buttons ----
+  function currentText(id) {
+    return state.edits.get(id) ?? state.items.get(id).text;
+  }
+  function renderChecks() {
+    const box = $('checks');
+    const item = state.sel && state.items.get(state.sel);
+    const spots = item && state.kind === 'hwpx' && item.checks ? checkSpots(currentText(state.sel)) : [];
+    box.hidden = spots.length === 0;
+    box.innerHTML = spots.map((sp) => `<button type="button" data-i="${sp.index}" aria-pressed="${sp.checked}"><span class="ck">${esc(sp.char)}\uFE0E</span>${esc(sp.label || '체크')}</button>`).join('');
+  }
+  $('checks').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || !state.sel) return;
+    const next = toggleAt(currentText(state.sel), Number(b.dataset.i));
+    setText(state.sel, next);
+    $('ed').value = withVs(next);
+    renderChecks();
   });
   $('ed').addEventListener('keydown', (e) => {
     if (e.key === 'Tab' && !e.shiftKey && !$('ed').readOnly) {
@@ -125,14 +159,15 @@
     const ed = $('ed');
     const s = ed.selectionStart;
     ed.setRangeText('\t', s, ed.selectionEnd, 'end');
-    setText(state.sel, ed.value);
+    setText(state.sel, noVs(ed.value));
     ed.focus();
   }
   $('tab').addEventListener('click', insertTab);
   $('revert').addEventListener('click', () => {
     if (!state.sel) return;
     setText(state.sel, state.items.get(state.sel).text);
-    $('ed').value = state.items.get(state.sel).text;
+    $('ed').value = withVs(state.items.get(state.sel).text);
+    renderChecks();
   });
   $('next').addEventListener('click', () => {
     const i = state.order.indexOf(state.sel);
@@ -173,6 +208,7 @@
       if (isZip) {
         state.doc = await openHwpx(bytes, JSZip);
         state.kind = 'hwpx';
+        await loadLook(state.doc.zip);
         const ctx = { n: 0, tables: 0, boxes: 0 };
         const html = state.doc.sections.map((s, i) => (i ? '<p class="tag">― 다음 구역 ―</p>' : '') + renderBlocks(s.blocks, ctx)).join('');
         showDoc(html);
@@ -192,6 +228,8 @@
     } catch (err) {
       state.kind = null;
       state.doc = null;
+      $('views').hidden = true;
+      $('pv').hidden = true;
       $('intro').hidden = false;
       $('doc').hidden = true;
       $('panel').hidden = true;
@@ -201,6 +239,93 @@
     }
     updateCount();
   }
+
+  // ---- preview ----
+  async function loadLook(zip) {
+    for (const url of state.images.values()) URL.revokeObjectURL(url);
+    state.images = new Map();
+    const header = zip.file('Contents/header.xml');
+    try {
+      state.styles = parseHeader(header ? await header.async('string') : '');
+    } catch {
+      state.styles = parseHeader('');
+    }
+    const hpf = zip.file('Contents/content.hpf');
+    if (!hpf) return;
+    const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp' };
+    try {
+      const walk = async (n) => {
+        for (const c of n.children) {
+          if (c.type !== 'el') continue;
+          const href = c.attrs.href ?? '';
+          const ext = href.split('.').pop().toLowerCase();
+          if (c.attrs.id && href.startsWith('BinData/') && MIME[ext] && zip.file(href)) {
+            const data = await zip.file(href).async('uint8array');
+            state.images.set(c.attrs.id, URL.createObjectURL(new Blob([data], { type: MIME[ext] })));
+          }
+          await walk(c);
+        }
+      };
+      await walk(scanXml(await hpf.async('string')));
+    } catch {
+      // pictures are optional in the preview
+    }
+  }
+
+  function renderPaper() {
+    const bySec = new Map();
+    for (const [id, text] of state.edits) {
+      const si = Number(/^s(\d+)-/.exec(id)[1]);
+      if (!bySec.has(si)) bySec.set(si, new Map());
+      bySec.get(si).set(id, text);
+    }
+    let page = null;
+    const parts = state.doc.sections.map((sec, si) => {
+      const xml = bySec.has(si) ? applyEdits(sec.xml, bySec.get(si)) : sec.xml;
+      const r = renderPreview(xml, state.styles, state.images);
+      page ??= r.page;
+      return r.html;
+    });
+    const paper = $('paper');
+    paper.innerHTML = parts.join('<hr class="secbreak">');
+    paper.style.width = `${page.widthMm}mm`;
+    paper.style.minHeight = `${page.heightMm}mm`;
+    paper.style.padding = `${page.marginTopMm}mm ${page.marginRightMm}mm ${page.marginBottomMm}mm ${page.marginLeftMm}mm`;
+    fitPaper();
+  }
+
+  function fitPaper() {
+    const paper = $('paper');
+    paper.style.zoom = '1';
+    const avail = $('pv').clientWidth - 24;
+    const need = paper.offsetWidth;
+    if (need > 0 && avail > 0) paper.style.zoom = String(Math.min(1.25, avail / need));
+  }
+  const pvResize = new ResizeObserver(() => { if (state.view === 'pv') fitPaper(); });
+  pvResize.observe($('pv'));
+
+  function setView(v) {
+    state.view = v;
+    const pv = v === 'pv';
+    $('viewEd').classList.toggle('on', !pv);
+    $('viewPv').classList.toggle('on', pv);
+    $('viewEd').setAttribute('aria-pressed', String(!pv));
+    $('viewPv').setAttribute('aria-pressed', String(pv));
+    $('doc').hidden = pv;
+    $('panel').hidden = pv;
+    $('pv').hidden = !pv;
+    $('main').classList.toggle('preview', pv);
+    if (pv) {
+      try {
+        renderPaper();
+      } catch (err) {
+        notice(`미리보기를 만들지 못했어요: ${err.message}`);
+        setView('ed');
+      }
+    }
+  }
+  $('viewEd').addEventListener('click', () => setView('ed'));
+  $('viewPv').addEventListener('click', () => setView('pv'));
 
   // ---- save ----
   async function buildOutput() {

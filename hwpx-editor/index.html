@@ -84,6 +84,27 @@ main.empty{place-items:center;padding:24px 16px}
 .dlg .row{justify-content:flex-end;margin-top:12px}
 @media (prefers-reduced-motion:no-preference){.p{transition:background-color .12s}}
 
+.views{display:inline-flex;border:2px solid var(--acc-ink);border-radius:10px;overflow:hidden}
+.views button{min-height:40px;padding:0 14px;border:0;background:transparent;color:var(--acc-ink);font-weight:700;cursor:pointer}
+.views button.on{background:var(--acc-ink);color:var(--acc)}
+.legend{margin:0;font-size:14px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.sw{display:inline-block;width:14px;height:14px;border-radius:3px;background:var(--edit);border:1px solid var(--line)}
+.ck{font-family:"Noto Sans Symbols 2","Noto Sans Symbols","Segoe UI Symbol","Apple Symbols",sans-serif;font-variant-emoji:text}
+.panel textarea{font-variant-emoji:text}
+.checks{display:flex;flex-wrap:wrap;gap:8px}
+.checks button{min-height:48px;padding:0 14px;border-radius:10px;border:2px solid var(--ink);background:var(--bg);font-weight:700;font-size:17px;cursor:pointer;display:inline-flex;gap:8px;align-items:center}
+.checks button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.checks .ck{font-size:22px;line-height:1}
+.pv{overflow:auto;background:light-dark(#d9dddb,#1b2a22);padding:12px 12px 40px}
+.pvnote{margin:0 auto 12px;max-width:800px;font-size:14px;color:var(--muted)}
+.paper{background:#fff;color:#000;margin:0 auto;box-shadow:0 2px 12px #0003;font:10pt/1.6 "Noto Sans KR","Samsung One",sans-serif;color-scheme:light;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;tab-size:4}
+.paper p{margin:0}
+.paper .ptbl{border-collapse:collapse;table-layout:fixed;margin:1mm 0;max-width:none}
+.paper .pbox{border:0.2mm dashed #999;padding:1mm;margin:1mm 0}
+.paper img{max-width:100%;object-fit:contain;vertical-align:middle}
+.paper .tb{display:inline-block;min-width:8mm}
+main.open.preview{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+
 </style>
 </head>
 <body>
@@ -91,6 +112,7 @@ main.empty{place-items:center;padding:24px 16px}
   <h1>한글 문서 편집기</h1>
   <p id="fname" class="fname">문서를 열어 주세요</p>
   <span id="count" class="count" hidden></span>
+  <span id="views" class="views" hidden><button id="viewEd" class="on" type="button" aria-pressed="true">편집</button><button id="viewPv" type="button" aria-pressed="false">미리보기</button></span>
   <label class="btn" for="pick">열기</label>
   <input id="pick" type="file" hidden>
   <button id="save" class="btn primary" type="button" disabled>저장</button>
@@ -106,8 +128,14 @@ main.empty{place-items:center;padding:24px 16px}
     <label class="btn primary big" for="pick">한글 파일 열기</label>
   </section>
   <section id="doc" class="doc" aria-label="문서 내용" hidden></section>
+  <section id="pv" class="pv" aria-label="미리보기" hidden>
+    <p class="pvnote">저장될 모습의 미리보기예요. 쪽 나눔과 글꼴은 실제 한글과 조금 다를 수 있어요. 최종 확인은 한컴 보기 앱이나 PC·맥 한글에서 해 주세요.</p>
+    <div id="paper" class="paper"></div>
+  </section>
   <aside id="panel" class="panel" hidden>
+    <p class="legend"><span class="sw"></span>분홍색 = 고친 곳 (화면에만 표시, 파일에는 안 남아요)</p>
     <p id="where" class="where"></p>
+    <div id="checks" class="checks" hidden></div>
     <p id="why" class="why" hidden></p>
     <textarea id="ed" rows="6" aria-label="선택한 문단 글자"></textarea>
     <div class="row">
@@ -259,6 +287,27 @@ const REASON_SPLIT = '글자 사이에 링크·필드 같은 요소가 있어 �
 const REASON_MARK = '형광펜·변경 추적 같은 특수 표시가 있어 고칠 수 없어요';
 const REASON_NORUN = '이 문단은 구조상 고칠 수 없어요';
 
+// Checkbox symbols: empty → checked. Toggling stays in the same family.
+const CHECK_NEXT = { '□': '■', '■': '□', '☐': '☑', '☑': '☐', '☒': '☐', '○': '●', '◯': '●', '●': '○', '▢': '▣', '▣': '▢' };
+const CHECKED = new Set(['■', '☑', '☒', '●', '▣']);
+const isCheckChar = (ch) => ch in CHECK_NEXT;
+
+function checkSpots(text) {
+  const spots = [];
+  for (let i = 0; i < text.length; i++) {
+    if (!isCheckChar(text[i])) continue;
+    let j = i + 1;
+    while (j < text.length && !isCheckChar(text[j]) && j - i <= 13) j++;
+    spots.push({ index: i, char: text[i], checked: CHECKED.has(text[i]), label: text.slice(i + 1, j).trim().slice(0, 12) });
+  }
+  return spots;
+}
+
+function toggleAt(text, index) {
+  const next = CHECK_NEXT[text[index]];
+  return next ? text.slice(0, index) + next + text.slice(index + 1) : text;
+}
+
 function buildSection(xml, sectionIndex) {
   const root = scanXml(xml);
   const sec = kids(root)[0];
@@ -277,8 +326,10 @@ function applyEdits(xml, edits) {
   for (const [id, text] of edits) {
     const entry = ctx.index.get(id);
     if (!entry) throw new Error(`문단을 찾을 수 없어요: ${id}`);
-    if (!entry.info.editable) throw new Error(`고칠 수 없는 문단이에요: ${id}`);
-    splices.push(...paraSplices(xml, entry.el, entry.info, text));
+    const inPlace = checkOnlySplices(entry.info, text);
+    if (inPlace) splices.push(...inPlace);
+    else if (!entry.info.editable) throw new Error(`고칠 수 없는 문단이에요: ${id}`);
+    else splices.push(...paraSplices(xml, entry.el, entry.info, text));
   }
   splices.sort((a, b) => b.start - a.start);
   let out = xml;
@@ -300,7 +351,7 @@ function buildParas(pEls, ctx, keepEmpty) {
     const id = `s${ctx.si}-p${pel.start}`;
     if (ctx.index) ctx.index.set(id, { el: pel, info });
     if (keepEmpty || info.text !== '' || containers.length === 0) {
-      out.push({ kind: 'para', id, text: info.text, editable: info.editable, reason: info.reason, mixed: info.mixed });
+      out.push({ kind: 'para', id, text: info.text, editable: info.editable, reason: info.reason, mixed: info.mixed, checks: [...info.text].some(isCheckChar) });
     }
     out.push(...containers);
   }
@@ -349,6 +400,7 @@ function analyzePara(pel) {
     }
   }
   const text = items.filter((i) => i.kind === 'text').map((i) => i.text).join('');
+  const spans = items.filter((i) => i.kind === 'text').flatMap((i) => i.spans);
   const filled = items.map((it, k) => (it.kind === 'text' && it.text !== '' ? k : -1)).filter((k) => k >= 0);
   let editable = true;
   let reason;
@@ -363,22 +415,51 @@ function analyzePara(pel) {
     reason = REASON_SPLIT;
   }
   const charPrs = new Set(filled.map((k) => items[k].run.attrs.charPrIDRef));
-  return { text, editable, reason, mixed: charPrs.size > 1, items, filled, runs };
+  return { text, spans, editable, reason, mixed: charPrs.size > 1, items, filled, runs };
 }
 
 function readT(tel) {
   let text = '';
   let ok = true;
+  const spans = []; // per UTF-16 unit: [start, end] in the source, or null
   for (const c of tel.children) {
-    if (c.type === 'text') text += decodeEntities(c.raw);
-    else if (c.type === 'cdata') text += c.raw.slice(9, -3);
-    else if (c.type === 'el') {
+    if (c.type === 'text') {
+      const re = /&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);|[\s\S]/gu;
+      let m;
+      while ((m = re.exec(c.raw))) {
+        const ch = m[0].length > 1 && m[0][0] === '&' ? decodeEntities(m[0]) : m[0];
+        text += ch;
+        for (let k = 0; k < ch.length; k++) spans.push([c.start + m.index, c.start + m.index + m[0].length]);
+      }
+    } else if (c.type === 'cdata') {
+      const body = c.raw.slice(9, -3);
+      text += body;
+      for (let k = 0; k < body.length; k++) spans.push(null);
+    } else if (c.type === 'el') {
       const ch = INLINE_CHARS[local(c)];
       if (ch === undefined) ok = false;
-      else text += ch;
+      else {
+        text += ch;
+        spans.push(null);
+      }
     }
   }
-  return { text, ok };
+  return { text, ok, spans };
+}
+
+// An edit that only swaps checkbox symbols is applied character by character,
+// leaving runs and the line cache alone. Returns null when not applicable.
+function checkOnlySplices(info, newText) {
+  const old = info.text;
+  if (newText.length !== old.length || newText === old) return null;
+  const splices = [];
+  for (let i = 0; i < old.length; i++) {
+    if (old[i] === newText[i]) continue;
+    const span = info.spans[i];
+    if (!span || !isCheckChar(old[i]) || !isCheckChar(newText[i])) return null;
+    splices.push({ start: span[0], end: span[1], text: newText[i] });
+  }
+  return splices;
 }
 
 function paraSplices(xml, pel, info, newText) {
@@ -756,14 +837,266 @@ async function inflateRawLenient(u8) {
   return out;
 }
 
+// Formatted preview of an HWPX section: reads styles from Contents/header.xml
+// and turns paragraphs, tables and pictures into HTML with real sizes (mm/pt).
+// Not a page-layout engine: no page breaks, fonts fall back to the system's.
+
+const lname = (el) => el.name.slice(el.name.indexOf(':') + 1);
+const elKids = (el, name) => el.children.filter((c) => c.type === 'el' && (!name || lname(c) === name));
+const firstDeep = (el, name) => {
+  for (const c of elKids(el)) {
+    if (lname(c) === name) return c;
+    const hit = firstDeep(c, name);
+    if (hit) return hit;
+  }
+  return null;
+};
+const MM = 7200 / 25.4; // HWPUNIT per millimetre
+const num = (n) => String(Math.round(n * 100) / 100);
+const mm = (hwp) => `${num(Number(hwp) / MM)}mm`;
+const safeColor = (c) => (/^#[0-9A-Fa-f]{6}$/.test(c ?? '') ? c : null);
+const escHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const PREVIEW_CHECKS = /[□■☐☑☒○●◯▢▣]/g;
+const BORDER_STYLE = { NONE: 'none', SOLID: 'solid', DOT: 'dotted', CIRCLE: 'dotted', DOUBLE_SLIM: 'double', SLIM_THICK: 'double', THICK_SLIM: 'double', SLIM_THICK_SLIM: 'double', TRIPLE: 'double' };
+
+function textHtml(s) {
+  return escHtml(s).replace(PREVIEW_CHECKS, (c) => `<span class="ck">${c}\uFE0E</span>`);
+}
+
+function parseHeader(xml) {
+  const styles = { char: new Map(), para: new Map(), border: new Map(), fonts: new Map() };
+  if (!xml) return styles;
+  const walk = (el) => {
+    for (const c of elKids(el)) {
+      const n = lname(c);
+      if (n === 'fontface' && c.attrs.lang === 'HANGUL') {
+        for (const f of elKids(c, 'font')) {
+          const fam = elKids(f, 'typeInfo')[0]?.attrs.familyType ?? '';
+          styles.fonts.set(f.attrs.id, { face: f.attrs.face ?? '', serif: fam === 'FCAT_MYUNGJO' });
+        }
+      } else if (n === 'charPr') {
+        const sub = (k) => elKids(c, k)[0];
+        styles.char.set(c.attrs.id, {
+          pt: Number(c.attrs.height ?? 1000) / 100,
+          color: safeColor(c.attrs.textColor),
+          shade: safeColor(c.attrs.shadeColor),
+          bold: !!sub('bold'), italic: !!sub('italic'),
+          underline: (sub('underline')?.attrs.type ?? 'NONE') !== 'NONE',
+          strike: (sub('strikeout')?.attrs.shape ?? 'NONE') !== 'NONE',
+          font: sub('fontRef')?.attrs.hangul,
+        });
+      } else if (n === 'paraPr') {
+        // Prefer <hp:default> inside <hp:switch>: its values are plain HWPUNIT.
+        const sw = elKids(c, 'switch')[0];
+        const src = (sw && elKids(sw, 'default')[0]) || c;
+        const margin = elKids(src, 'margin')[0];
+        const mv = (k) => Number(margin && elKids(margin, k)[0]?.attrs.value) || 0;
+        const ls = elKids(src, 'lineSpacing')[0]?.attrs;
+        styles.para.set(c.attrs.id, {
+          align: (elKids(c, 'align')[0]?.attrs.horizontal ?? 'LEFT').toLowerCase(),
+          lineHeight: ls && ls.type === 'PERCENT' ? Number(ls.value) / 100 : null,
+          left: mv('left'), indent: mv('intent'), right: mv('right'), prev: mv('prev'), next: mv('next'),
+        });
+      } else if (n === 'borderFill') {
+        const side = (k) => {
+          const b = elKids(c, k)[0]?.attrs ?? {};
+          const style = BORDER_STYLE[b.type] ?? (b.type ? 'dashed' : 'none');
+          if (style === 'none') return 'none';
+          const w = parseFloat(b.width) || 0.12;
+          return `${num(w)}mm ${style} ${safeColor(b.color) ?? '#000000'}`;
+        };
+        const brush = firstDeep(c, 'winBrush');
+        styles.border.set(c.attrs.id, {
+          left: side('leftBorder'), right: side('rightBorder'), top: side('topBorder'), bottom: side('bottomBorder'),
+          fill: safeColor(brush?.attrs.faceColor),
+        });
+      } else {
+        walk(c);
+      }
+    }
+  };
+  walk(scanXml(xml));
+  return styles;
+}
+
+function renderPreview(sectionXml, styles, images) {
+  const root = scanXml(sectionXml);
+  const sec = elKids(root)[0];
+  const page = { widthMm: 210, heightMm: 297, marginLeftMm: 30, marginRightMm: 30, marginTopMm: 20, marginBottomMm: 15 };
+  const pagePr = sec && firstDeep(sec, 'pagePr');
+  if (pagePr) {
+    page.widthMm = Number(pagePr.attrs.width) / MM || page.widthMm;
+    page.heightMm = Number(pagePr.attrs.height) / MM || page.heightMm;
+    const m = elKids(pagePr, 'margin')[0]?.attrs;
+    if (m) {
+      page.marginLeftMm = Number(m.left) / MM;
+      page.marginRightMm = Number(m.right) / MM;
+      page.marginTopMm = Number(m.top) / MM;
+      page.marginBottomMm = Number(m.bottom) / MM;
+    }
+  }
+  const ctx = { styles, images };
+  return { html: sec ? previewParas(elKids(sec, 'p'), ctx) : '', page };
+}
+
+function previewParas(pEls, ctx) {
+  return pEls.map((pel) => previewPara(pel, ctx)).join('');
+}
+
+function paraStyle(ps) {
+  if (!ps) return '';
+  const out = [`text-align:${ps.align === 'distribute' ? 'justify' : ps.align}`];
+  if (ps.lineHeight) out.push(`line-height:${num(ps.lineHeight)}`);
+  if (ps.left) out.push(`margin-left:${mm(ps.left)}`);
+  if (ps.indent) out.push(`text-indent:${mm(ps.indent)}`);
+  if (ps.right) out.push(`margin-right:${mm(ps.right)}`);
+  if (ps.prev) out.push(`margin-top:${mm(ps.prev)}`);
+  if (ps.next) out.push(`margin-bottom:${mm(ps.next)}`);
+  return out.join(';');
+}
+
+function charStyle(cs, fonts) {
+  if (!cs) return '';
+  const out = [`font-size:${num(cs.pt)}pt`];
+  if (cs.bold) out.push('font-weight:700');
+  if (cs.italic) out.push('font-style:italic');
+  const deco = [cs.underline && 'underline', cs.strike && 'line-through'].filter(Boolean).join(' ');
+  if (deco) out.push(`text-decoration:${deco}`);
+  if (cs.color && cs.color !== '#000000') {
+    // White text usually sits on a shape drawn behind the table, which the
+    // preview omits; draw it dark grey so it stays readable on white paper.
+    const v = parseInt(cs.color.slice(1), 16);
+    const lum = (0.299 * (v >> 16) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255)) / 255;
+    out.push(`color:${lum > 0.85 && !cs.shade ? '#555555' : cs.color}`);
+  }
+  if (cs.shade && cs.shade !== '#FFFFFF') out.push(`background:${cs.shade}`);
+  const f = fonts.get(cs.font);
+  if (f) {
+    const face = f.face.replace(/["'\\;<>]/g, '');
+    out.push(`font-family:'${face}',${f.serif ? "'Noto Serif KR',serif" : "'Noto Sans KR',sans-serif"}`);
+  }
+  return out.join(';');
+}
+
+function previewPara(pel, ctx) {
+  const { styles } = ctx;
+  let inner = '';
+  let hasText = false;
+  const after = [];
+  for (const r of elKids(pel, 'run')) {
+    let runHtml = '';
+    for (const c of elKids(r)) {
+      if (lname(c) === 't') {
+        for (const k of c.children) {
+          if (k.type === 'text') {
+            const s = decodeEntities(k.raw);
+            if (s) hasText = true;
+            runHtml += textHtml(s);
+          } else if (k.type === 'cdata') {
+            runHtml += textHtml(k.raw.slice(9, -3));
+          } else if (k.type === 'el') {
+            const n = lname(k);
+            if (n === 'tab') runHtml += '<span class="tb">\t</span>';
+            else if (n === 'lineBreak') runHtml += '<br>';
+            else if (n === 'nbSpace') runHtml += '&nbsp;';
+            else if (n === 'fwSpace') runHtml += '\u3000';
+          }
+        }
+      } else {
+        inlineObjects(c, ctx, (h) => { runHtml += h; hasText = true; }, after);
+      }
+    }
+    if (runHtml) {
+      const st = charStyle(styles.char.get(r.attrs.charPrIDRef), styles.fonts);
+      inner += st ? `<span style="${st}">${runHtml}</span>` : runHtml;
+    }
+  }
+  const showPara = hasText || after.length === 0;
+  const ps = paraStyle(styles.para.get(pel.attrs.paraPrIDRef));
+  const pHtml = showPara ? `<p${ps ? ` style="${ps}"` : ''}>${inner || '<br>'}</p>` : '';
+  return pHtml + after.join('');
+}
+
+// Pictures go inline in the paragraph; tables and text boxes follow it.
+function inlineObjects(el, ctx, addInline, after) {
+  const n = lname(el);
+  if (n === 'tbl') {
+    after.push(previewTable(el, ctx));
+  } else if (n === 'pic') {
+    const img = firstDeep(el, 'img');
+    const url = img && ctx.images.get(img.attrs.binaryItemIDRef);
+    const cur = elKids(el, 'curSz')[0]?.attrs;
+    const sz = (cur && Number(cur.width) ? cur : elKids(el, 'sz')[0]?.attrs) ?? {};
+    if (url) addInline(`<img src="${escHtml(url)}" style="width:${mm(sz.width ?? 0)};height:${mm(sz.height ?? 0)}" alt="">`);
+  } else if (n === 'subList') {
+    after.push(`<div class="pbox">${previewParas(elKids(el, 'p'), ctx)}</div>`);
+  } else {
+    for (const c of elKids(el)) inlineObjects(c, ctx, addInline, after);
+  }
+}
+
+function previewTable(el, ctx) {
+  const rows = elKids(el, 'tr');
+  const cells = rows.map((tr) => elKids(tr, 'tc').map((tc) => {
+    const a = elKids(tc, 'cellAddr')[0]?.attrs ?? {};
+    const s = elKids(tc, 'cellSpan')[0]?.attrs ?? {};
+    const z = elKids(tc, 'cellSz')[0]?.attrs ?? {};
+    return {
+      tc, col: Number(a.colAddr ?? 0), colSpan: Number(s.colSpan ?? 1), rowSpan: Number(s.rowSpan ?? 1),
+      width: Number(z.width) || 0, height: Number(z.height) || 0,
+    };
+  }));
+  const flat = cells.flat();
+  const nCols = Math.max(Number(el.attrs.colCnt) || 0, ...flat.map((c) => c.col + c.colSpan), 1);
+  const widths = new Array(nCols).fill(null);
+  for (const c of flat) if (c.colSpan === 1 && c.width && widths[c.col] === null) widths[c.col] = c.width;
+  for (const c of flat) {
+    if (c.colSpan === 1) continue;
+    const span = widths.slice(c.col, c.col + c.colSpan);
+    const unknown = span.filter((w) => w === null).length;
+    if (!unknown || !c.width) continue;
+    const share = Math.max(0, c.width - span.reduce((a, w) => a + (w ?? 0), 0)) / unknown;
+    for (let i = c.col; i < c.col + c.colSpan; i++) if (widths[i] === null) widths[i] = share;
+  }
+  const tableW = Number(elKids(el, 'sz')[0]?.attrs.width) || 0;
+  const known = widths.reduce((a, w) => a + (w ?? 0), 0);
+  const rest = widths.filter((w) => w === null).length;
+  const fill = rest ? Math.max(tableW - known, rest * 2000) / rest : 0;
+  const cols = widths.map((w) => w ?? fill);
+  const total = cols.reduce((a, w) => a + w, 0);
+  const colgroup = cols.map((w) => `<col style="width:${mm(w)}">`).join('');
+  const body = cells.map((row) => `<tr>${row.map((c) => {
+    const bf = ctx.styles.border.get(c.tc.attrs.borderFillIDRef);
+    const sub = elKids(c.tc, 'subList')[0];
+    const va = { CENTER: 'middle', BOTTOM: 'bottom' }[sub?.attrs.vertAlign] ?? 'top';
+    const m = elKids(c.tc, 'cellMargin')[0]?.attrs ?? {};
+    const st = [];
+    if (bf) {
+      st.push(`border-left:${bf.left}`, `border-right:${bf.right}`, `border-top:${bf.top}`, `border-bottom:${bf.bottom}`);
+      if (bf.fill) st.push(`background:${bf.fill}`);
+    }
+    st.push(`vertical-align:${va}`, `padding:${mm(m.top ?? 141)} ${mm(m.right ?? 510)} ${mm(m.bottom ?? 141)} ${mm(m.left ?? 510)}`);
+    if (c.height) st.push(`height:${mm(c.height)}`);
+    return `<td colspan="${c.colSpan}" rowspan="${c.rowSpan}" style="${st.join(';')}">${sub ? previewParas(elKids(sub, 'p'), ctx) : ''}</td>`;
+  }).join('')}</tr>`).join('');
+  return `<table class="ptbl" style="width:${mm(total)}"><colgroup>${colgroup}</colgroup>${body}</table>`;
+}
+
+
 // Screen logic. In the built page this runs after the library modules, whose
 // functions (openHwpx, saveHwpx, editedName, readHwp) are in scope.
 {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  // Checkbox symbols get U+FE0E (text presentation) for display only, never in the data.
+  const CK = /[□■☐☑☒○●◯▢▣]/g;
+  const showText = (s) => esc(s).replace(CK, (c) => `<span class="ck">${c}\uFE0E</span>`);
+  const withVs = (s) => s.replace(CK, (c) => `${c}\uFE0E`);
+  const noVs = (s) => s.replace(/\uFE0E/g, '');
+
   let savedEdits = new Map();
-  const state = { doc: null, name: '', kind: null, edits: new Map(), items: new Map(), order: [], sel: null };
+  const state = { doc: null, name: '', kind: null, edits: new Map(), items: new Map(), order: [], sel: null, styles: null, images: new Map(), view: 'ed' };
 
 
   function notice(text, ok = false) {
@@ -782,7 +1115,7 @@ async function inflateRawLenient(u8) {
         state.items.set(b.id, { ...b, where });
         state.order.push(b.id);
         const cls = ['p', b.editable ? '' : 'ro', b.text === '' ? 'blank' : ''].join(' ');
-        return `<button type="button" class="${cls}" data-id="${esc(b.id)}">${esc(b.text)}</button>`;
+        return `<button type="button" class="${cls}" data-id="${esc(b.id)}">${showText(b.text)}</button>`;
       }
       if (b.kind === 'table') {
         ctx.tables++;
@@ -804,6 +1137,8 @@ async function inflateRawLenient(u8) {
     $('doc').hidden = false;
     $('panel').hidden = false;
     $('main').className = 'open';
+    $('views').hidden = state.kind !== 'hwpx';
+    setView('ed');
     $('doc').innerHTML = html;
     $('doc').scrollTop = 0;
     $('fname').textContent = state.name;
@@ -836,16 +1171,19 @@ async function inflateRawLenient(u8) {
     el?.scrollIntoView({ block: 'nearest' });
     $('where').textContent = item.where;
     const ro = state.kind !== 'hwpx' || !item.editable;
+    const canCheck = state.kind === 'hwpx' && item.checks;
     $('why').hidden = !(ro || item.mixed);
     $('why').textContent = state.kind === 'hwp'
       ? 'HWP 파일은 읽기만 할 수 있어요. 글자를 길게 눌러 복사할 수 있어요.'
       : !item.editable ? item.reason
         : '이 문단은 글자마다 서식이 달라요. 고치면 서식이 첫 부분 하나로 합쳐질 수 있어요.';
     ed.readOnly = ro;
-    ed.value = state.edits.get(id) ?? item.text;
+    ed.value = withVs(state.edits.get(id) ?? item.text);
+    renderChecks();
     $('orig').textContent = item.text || '(빈 줄)';
     $('origWrap').hidden = ro;
-    for (const b of ['tab', 'revert']) $(b).disabled = ro;
+    $('tab').disabled = ro;
+    $('revert').disabled = ro && !canCheck;
     if (focus && !ro) ed.focus({ preventScroll: true });
   }
 
@@ -859,7 +1197,7 @@ async function inflateRawLenient(u8) {
     else state.edits.set(id, text);
     const el = elFor(id);
     if (el) {
-      el.textContent = text;
+      el.innerHTML = showText(text);
       el.classList.toggle('ed', state.edits.has(id));
       el.classList.toggle('blank', text === '');
     }
@@ -871,7 +1209,30 @@ async function inflateRawLenient(u8) {
     if (b) select(b.dataset.id);
   });
   $('ed').addEventListener('input', () => {
-    if (state.sel && !$('ed').readOnly) setText(state.sel, $('ed').value);
+    if (state.sel && !$('ed').readOnly) {
+      setText(state.sel, noVs($('ed').value));
+      renderChecks();
+    }
+  });
+
+  // ---- checkbox buttons ----
+  function currentText(id) {
+    return state.edits.get(id) ?? state.items.get(id).text;
+  }
+  function renderChecks() {
+    const box = $('checks');
+    const item = state.sel && state.items.get(state.sel);
+    const spots = item && state.kind === 'hwpx' && item.checks ? checkSpots(currentText(state.sel)) : [];
+    box.hidden = spots.length === 0;
+    box.innerHTML = spots.map((sp) => `<button type="button" data-i="${sp.index}" aria-pressed="${sp.checked}"><span class="ck">${esc(sp.char)}\uFE0E</span>${esc(sp.label || '체크')}</button>`).join('');
+  }
+  $('checks').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || !state.sel) return;
+    const next = toggleAt(currentText(state.sel), Number(b.dataset.i));
+    setText(state.sel, next);
+    $('ed').value = withVs(next);
+    renderChecks();
   });
   $('ed').addEventListener('keydown', (e) => {
     if (e.key === 'Tab' && !e.shiftKey && !$('ed').readOnly) {
@@ -883,14 +1244,15 @@ async function inflateRawLenient(u8) {
     const ed = $('ed');
     const s = ed.selectionStart;
     ed.setRangeText('\t', s, ed.selectionEnd, 'end');
-    setText(state.sel, ed.value);
+    setText(state.sel, noVs(ed.value));
     ed.focus();
   }
   $('tab').addEventListener('click', insertTab);
   $('revert').addEventListener('click', () => {
     if (!state.sel) return;
     setText(state.sel, state.items.get(state.sel).text);
-    $('ed').value = state.items.get(state.sel).text;
+    $('ed').value = withVs(state.items.get(state.sel).text);
+    renderChecks();
   });
   $('next').addEventListener('click', () => {
     const i = state.order.indexOf(state.sel);
@@ -931,6 +1293,7 @@ async function inflateRawLenient(u8) {
       if (isZip) {
         state.doc = await openHwpx(bytes, JSZip);
         state.kind = 'hwpx';
+        await loadLook(state.doc.zip);
         const ctx = { n: 0, tables: 0, boxes: 0 };
         const html = state.doc.sections.map((s, i) => (i ? '<p class="tag">― 다음 구역 ―</p>' : '') + renderBlocks(s.blocks, ctx)).join('');
         showDoc(html);
@@ -950,6 +1313,8 @@ async function inflateRawLenient(u8) {
     } catch (err) {
       state.kind = null;
       state.doc = null;
+      $('views').hidden = true;
+      $('pv').hidden = true;
       $('intro').hidden = false;
       $('doc').hidden = true;
       $('panel').hidden = true;
@@ -959,6 +1324,93 @@ async function inflateRawLenient(u8) {
     }
     updateCount();
   }
+
+  // ---- preview ----
+  async function loadLook(zip) {
+    for (const url of state.images.values()) URL.revokeObjectURL(url);
+    state.images = new Map();
+    const header = zip.file('Contents/header.xml');
+    try {
+      state.styles = parseHeader(header ? await header.async('string') : '');
+    } catch {
+      state.styles = parseHeader('');
+    }
+    const hpf = zip.file('Contents/content.hpf');
+    if (!hpf) return;
+    const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp' };
+    try {
+      const walk = async (n) => {
+        for (const c of n.children) {
+          if (c.type !== 'el') continue;
+          const href = c.attrs.href ?? '';
+          const ext = href.split('.').pop().toLowerCase();
+          if (c.attrs.id && href.startsWith('BinData/') && MIME[ext] && zip.file(href)) {
+            const data = await zip.file(href).async('uint8array');
+            state.images.set(c.attrs.id, URL.createObjectURL(new Blob([data], { type: MIME[ext] })));
+          }
+          await walk(c);
+        }
+      };
+      await walk(scanXml(await hpf.async('string')));
+    } catch {
+      // pictures are optional in the preview
+    }
+  }
+
+  function renderPaper() {
+    const bySec = new Map();
+    for (const [id, text] of state.edits) {
+      const si = Number(/^s(\d+)-/.exec(id)[1]);
+      if (!bySec.has(si)) bySec.set(si, new Map());
+      bySec.get(si).set(id, text);
+    }
+    let page = null;
+    const parts = state.doc.sections.map((sec, si) => {
+      const xml = bySec.has(si) ? applyEdits(sec.xml, bySec.get(si)) : sec.xml;
+      const r = renderPreview(xml, state.styles, state.images);
+      page ??= r.page;
+      return r.html;
+    });
+    const paper = $('paper');
+    paper.innerHTML = parts.join('<hr class="secbreak">');
+    paper.style.width = `${page.widthMm}mm`;
+    paper.style.minHeight = `${page.heightMm}mm`;
+    paper.style.padding = `${page.marginTopMm}mm ${page.marginRightMm}mm ${page.marginBottomMm}mm ${page.marginLeftMm}mm`;
+    fitPaper();
+  }
+
+  function fitPaper() {
+    const paper = $('paper');
+    paper.style.zoom = '1';
+    const avail = $('pv').clientWidth - 24;
+    const need = paper.offsetWidth;
+    if (need > 0 && avail > 0) paper.style.zoom = String(Math.min(1.25, avail / need));
+  }
+  const pvResize = new ResizeObserver(() => { if (state.view === 'pv') fitPaper(); });
+  pvResize.observe($('pv'));
+
+  function setView(v) {
+    state.view = v;
+    const pv = v === 'pv';
+    $('viewEd').classList.toggle('on', !pv);
+    $('viewPv').classList.toggle('on', pv);
+    $('viewEd').setAttribute('aria-pressed', String(!pv));
+    $('viewPv').setAttribute('aria-pressed', String(pv));
+    $('doc').hidden = pv;
+    $('panel').hidden = pv;
+    $('pv').hidden = !pv;
+    $('main').classList.toggle('preview', pv);
+    if (pv) {
+      try {
+        renderPaper();
+      } catch (err) {
+        notice(`미리보기를 만들지 못했어요: ${err.message}`);
+        setView('ed');
+      }
+    }
+  }
+  $('viewEd').addEventListener('click', () => setView('ed'));
+  $('viewPv').addEventListener('click', () => setView('pv'));
 
   // ---- save ----
   async function buildOutput() {

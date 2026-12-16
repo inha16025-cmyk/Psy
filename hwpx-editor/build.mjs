@@ -11,7 +11,7 @@ const stripModule = (src) => src
   .map((line) => line.replace(/^export\s+/, ''))
   .join('\n');
 
-const libs = ['src/xmlscan.js', 'src/hwpx-model.js', 'src/hwpx-file.js', 'src/hwp-text.js'].map((p) => stripModule(read(p))).join('\n');
+const libs = ['src/xmlscan.js', 'src/hwpx-model.js', 'src/hwpx-file.js', 'src/hwp-text.js', 'src/hwpx-preview.js'].map((p) => stripModule(read(p))).join('\n');
 const app = `${libs}\n${read('src/app.js')}`;
 const jszip = read('node_modules/jszip/dist/jszip.min.js');
 for (const [name, code] of [['app', app], ['jszip', jszip]]) {

@@ -124,7 +124,13 @@ function charStyle(cs, fonts) {
   if (cs.italic) out.push('font-style:italic');
   const deco = [cs.underline && 'underline', cs.strike && 'line-through'].filter(Boolean).join(' ');
   if (deco) out.push(`text-decoration:${deco}`);
-  if (cs.color && cs.color !== '#000000') out.push(`color:${cs.color}`);
+  if (cs.color && cs.color !== '#000000') {
+    // White text usually sits on a shape drawn behind the table, which the
+    // preview omits; draw it dark grey so it stays readable on white paper.
+    const v = parseInt(cs.color.slice(1), 16);
+    const lum = (0.299 * (v >> 16) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255)) / 255;
+    out.push(`color:${lum > 0.85 && !cs.shade ? '#555555' : cs.color}`);
+  }
   if (cs.shade && cs.shade !== '#FFFFFF') out.push(`background:${cs.shade}`);
   const f = fonts.get(cs.font);
   if (f) {
