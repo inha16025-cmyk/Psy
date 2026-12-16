@@ -183,3 +183,28 @@ function readCfb(u8) {
   visit(root.child, '', 0);
   return streams;
 }
+
+// DecompressionStream rejects junk after the deflate data, which HWP sections
+// sometimes carry; keep everything decoded before that point.
+export async function inflateRawLenient(u8) {
+  const reader = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.length;
+    }
+  } catch (err) {
+    if (total === 0) throw err;
+  }
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  return out;
+}

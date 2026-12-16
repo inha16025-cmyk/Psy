@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "e2e": "LANG=C.UTF-8 LC_ALL=C.UTF-8 node test/ui.e2e.mjs"
   },
   "dependencies": {
     "jszip": "3.10.1"

@@ -40,3 +40,11 @@ test('very large documents do not overflow the stack', { skip: !has('big_file.hw
   assert.equal(r.ok, true, r.message);
   assert.ok(r.paras.length > 100000);
 });
+
+test('browser inflate tolerates trailing bytes after the deflate stream', async () => {
+  const { inflateRawLenient } = await import('../src/hwp-text.js');
+  const { deflateRawSync } = await import('node:zlib');
+  const packed = new Uint8Array([...deflateRawSync(Buffer.from('안녕 hwp')), 1, 2, 3, 4]);
+  const out = await inflateRawLenient(packed);
+  assert.equal(new TextDecoder().decode(out), '안녕 hwp');
+});

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>한글 문서 편집기</title>
+<meta name="claude:search" content="태블릿에서 한글 문서(HWPX)를 열어 본문 문단과 표 칸의 글자를 고치고 새 파일로 저장하는 편집 도구입니다. 왼쪽에 문서 내용과 표가 격자로 보이고, 항목을 누르면 오른쪽 편집칸에서 고칠 수 있습니다. HWP 파일은 읽기 전용으로 보여 줍니다. 파일은 기기 안에서만 처리됩니다.">
+<style>
+/*STYLE*/
+</style>
+</head>
+<body>
+<header class="bar">
+  <h1>한글 문서 편집기</h1>
+  <p id="fname" class="fname">문서를 열어 주세요</p>
+  <span id="count" class="count" hidden></span>
+  <label class="btn" for="pick">열기</label>
+  <input id="pick" type="file" hidden>
+  <button id="save" class="btn primary" type="button" disabled>저장</button>
+</header>
+<div id="notice" class="notice" role="status" hidden></div>
+<main id="main" class="empty">
+  <section id="intro" class="intro">
+    <h2>한글 파일을 열면 여기에 내용이 보여요</h2>
+    <p><b>HWPX</b>: 본문 문단과 표 칸의 글자를 고치고 새 파일로 저장할 수 있어요. 원본은 그대로 남아요.</p>
+    <p><b>HWP</b>: 내용을 읽고 복사할 수 있어요. 고치려면 PC나 맥의 한글에서 HWPX로 한 번 저장해 오세요.</p>
+    <p>표의 줄·칸을 늘리거나 합치는 것, 글꼴·색 같은 서식 바꾸기는 지원하지 않아요.</p>
+    <p class="quiet">문서는 이 기기 안에서만 처리되고 어디로도 보내지지 않아요.</p>
+    <label class="btn primary big" for="pick">한글 파일 열기</label>
+  </section>
+  <section id="doc" class="doc" aria-label="문서 내용" hidden></section>
+  <aside id="panel" class="panel" hidden>
+    <p id="where" class="where"></p>
+    <p id="why" class="why" hidden></p>
+    <textarea id="ed" rows="6" aria-label="선택한 문단 글자"></textarea>
+    <div class="row">
+      <button id="tab" class="btn" type="button">탭 넣기</button>
+      <button id="revert" class="btn" type="button">원래대로</button>
+      <button id="next" class="btn" type="button">다음 →</button>
+    </div>
+    <details id="origWrap" class="orig"><summary>원래 글자 보기</summary><p id="orig"></p></details>
+  </aside>
+</main>
+<dialog id="zipDlg" class="dlg">
+  <h2>ZIP으로 저장할게요</h2>
+  <p>이 화면에서는 .hwpx 확장자로 바로 저장할 수 없어요. 대신 <b id="zipName"></b> 파일로 저장해요.</p>
+  <p>내 파일 앱에서 이름 끝의 <b>.zip</b>만 지우면 그대로 한글 파일(.hwpx)이에요.</p>
+  <div class="row">
+    <button id="zipNo" class="btn" type="button">취소</button>
+    <button id="zipYes" class="btn primary" type="button">ZIP으로 저장</button>
+  </div>
+</dialog>
+<script>
+/*JSZIP*/
+</script>
+<script>
+/*APP*/
+</script>
+</body>
+</html>
