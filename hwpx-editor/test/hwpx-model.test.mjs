@@ -154,3 +154,61 @@ test('control characters from pasted text are dropped so XML stays valid', () =>
   const out = edit(xml, [[a.id, 'x\u0001y\u000Bz\r']]);
   assert.ok(out.includes('<hp:t>xyz</hp:t>'));
 });
+
+// ---- checkbox toggles ----
+import { checkSpots, toggleAt } from '../src/hwpx-model.js';
+
+test('checkSpots finds checkbox symbols with a short label', () => {
+  assert.deepEqual(checkSpots('□ 예  □ 아니오'), [
+    { index: 0, char: '□', checked: false, label: '예' },
+    { index: 5, char: '□', checked: false, label: '아니오' },
+  ]);
+  assert.equal(checkSpots('☑동의함')[0].checked, true);
+  assert.deepEqual(checkSpots('없음'), []);
+});
+
+test('toggleAt flips within the same symbol family', () => {
+  assert.equal(toggleAt('□ 예', 0), '■ 예');
+  assert.equal(toggleAt('■ 예', 0), '□ 예');
+  assert.equal(toggleAt('☐ 예', 0), '☑ 예');
+  assert.equal(toggleAt('○ 예', 0), '● 예');
+});
+
+test('checkbox-only change saves in place, even in a read-only link paragraph', () => {
+  const xml = sectionXml(p(
+    run(t('□ 동의 ')),
+    run('<hp:ctrl><hp:fieldBegin id="1" type="HYPERLINK"/></hp:ctrl>'),
+    run(t('약관')),
+    run('<hp:ctrl><hp:fieldEnd beginIDRef="1"/></hp:ctrl>'),
+  ));
+  const [a] = paras(buildSection(xml, 0));
+  assert.equal(a.editable, false);
+  assert.equal(a.checks, true);
+  const out = edit(xml, [[a.id, toggleAt(a.text, 0)]]);
+  assert.equal(out, xml.replace('□ 동의 ', '■ 동의 '));
+});
+
+test('entity-encoded checkbox is replaced as a whole', () => {
+  const xml = sectionXml(p(run(t('&#x2610; 예'))));
+  const [a] = paras(buildSection(xml, 0));
+  assert.equal(a.text, '☐ 예');
+  const out = edit(xml, [[a.id, '☑ 예']]);
+  assert.equal(out, xml.replace('&#x2610; 예', '☑ 예'));
+});
+
+test('checkbox toggle keeps mixed formatting runs', () => {
+  const xml = sectionXml(p(run(t('□ '), '1'), run(t('굵은 항목'), '0')));
+  const [a] = paras(buildSection(xml, 0));
+  const out = edit(xml, [[a.id, '■ 굵은 항목']]);
+  assert.equal(out, xml.replace('□ ', '■ '));
+});
+
+test('checkbox plus text change on a read-only paragraph is refused', () => {
+  const xml = sectionXml(p(
+    run(t('□ 앞')),
+    run('<hp:ctrl><hp:fieldBegin id="1" type="HYPERLINK"/></hp:ctrl>'),
+    run(t('링크')),
+  ));
+  const [a] = paras(buildSection(xml, 0));
+  assert.throws(() => edit(xml, [[a.id, '■ 뒤링크']]));
+});

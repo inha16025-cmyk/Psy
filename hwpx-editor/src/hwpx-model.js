@@ -13,6 +13,27 @@ const REASON_SPLIT = '글자 사이에 링크·필드 같은 요소가 있어 �
 const REASON_MARK = '형광펜·변경 추적 같은 특수 표시가 있어 고칠 수 없어요';
 const REASON_NORUN = '이 문단은 구조상 고칠 수 없어요';
 
+// Checkbox symbols: empty → checked. Toggling stays in the same family.
+const CHECK_NEXT = { '□': '■', '■': '□', '☐': '☑', '☑': '☐', '☒': '☐', '○': '●', '◯': '●', '●': '○', '▢': '▣', '▣': '▢' };
+const CHECKED = new Set(['■', '☑', '☒', '●', '▣']);
+export const isCheckChar = (ch) => ch in CHECK_NEXT;
+
+export function checkSpots(text) {
+  const spots = [];
+  for (let i = 0; i < text.length; i++) {
+    if (!isCheckChar(text[i])) continue;
+    let j = i + 1;
+    while (j < text.length && !isCheckChar(text[j]) && j - i <= 13) j++;
+    spots.push({ index: i, char: text[i], checked: CHECKED.has(text[i]), label: text.slice(i + 1, j).trim().slice(0, 12) });
+  }
+  return spots;
+}
+
+export function toggleAt(text, index) {
+  const next = CHECK_NEXT[text[index]];
+  return next ? text.slice(0, index) + next + text.slice(index + 1) : text;
+}
+
 export function buildSection(xml, sectionIndex) {
   const root = scanXml(xml);
   const sec = kids(root)[0];
@@ -31,8 +52,10 @@ export function applyEdits(xml, edits) {
   for (const [id, text] of edits) {
     const entry = ctx.index.get(id);
     if (!entry) throw new Error(`문단을 찾을 수 없어요: ${id}`);
-    if (!entry.info.editable) throw new Error(`고칠 수 없는 문단이에요: ${id}`);
-    splices.push(...paraSplices(xml, entry.el, entry.info, text));
+    const inPlace = checkOnlySplices(entry.info, text);
+    if (inPlace) splices.push(...inPlace);
+    else if (!entry.info.editable) throw new Error(`고칠 수 없는 문단이에요: ${id}`);
+    else splices.push(...paraSplices(xml, entry.el, entry.info, text));
   }
   splices.sort((a, b) => b.start - a.start);
   let out = xml;
@@ -54,7 +77,7 @@ function buildParas(pEls, ctx, keepEmpty) {
     const id = `s${ctx.si}-p${pel.start}`;
     if (ctx.index) ctx.index.set(id, { el: pel, info });
     if (keepEmpty || info.text !== '' || containers.length === 0) {
-      out.push({ kind: 'para', id, text: info.text, editable: info.editable, reason: info.reason, mixed: info.mixed });
+      out.push({ kind: 'para', id, text: info.text, editable: info.editable, reason: info.reason, mixed: info.mixed, checks: [...info.text].some(isCheckChar) });
     }
     out.push(...containers);
   }
@@ -103,6 +126,7 @@ function analyzePara(pel) {
     }
   }
   const text = items.filter((i) => i.kind === 'text').map((i) => i.text).join('');
+  const spans = items.filter((i) => i.kind === 'text').flatMap((i) => i.spans);
   const filled = items.map((it, k) => (it.kind === 'text' && it.text !== '' ? k : -1)).filter((k) => k >= 0);
   let editable = true;
   let reason;
@@ -117,22 +141,51 @@ function analyzePara(pel) {
     reason = REASON_SPLIT;
   }
   const charPrs = new Set(filled.map((k) => items[k].run.attrs.charPrIDRef));
-  return { text, editable, reason, mixed: charPrs.size > 1, items, filled, runs };
+  return { text, spans, editable, reason, mixed: charPrs.size > 1, items, filled, runs };
 }
 
 function readT(tel) {
   let text = '';
   let ok = true;
+  const spans = []; // per UTF-16 unit: [start, end] in the source, or null
   for (const c of tel.children) {
-    if (c.type === 'text') text += decodeEntities(c.raw);
-    else if (c.type === 'cdata') text += c.raw.slice(9, -3);
-    else if (c.type === 'el') {
+    if (c.type === 'text') {
+      const re = /&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);|[\s\S]/gu;
+      let m;
+      while ((m = re.exec(c.raw))) {
+        const ch = m[0].length > 1 && m[0][0] === '&' ? decodeEntities(m[0]) : m[0];
+        text += ch;
+        for (let k = 0; k < ch.length; k++) spans.push([c.start + m.index, c.start + m.index + m[0].length]);
+      }
+    } else if (c.type === 'cdata') {
+      const body = c.raw.slice(9, -3);
+      text += body;
+      for (let k = 0; k < body.length; k++) spans.push(null);
+    } else if (c.type === 'el') {
       const ch = INLINE_CHARS[local(c)];
       if (ch === undefined) ok = false;
-      else text += ch;
+      else {
+        text += ch;
+        spans.push(null);
+      }
     }
   }
-  return { text, ok };
+  return { text, ok, spans };
+}
+
+// An edit that only swaps checkbox symbols is applied character by character,
+// leaving runs and the line cache alone. Returns null when not applicable.
+function checkOnlySplices(info, newText) {
+  const old = info.text;
+  if (newText.length !== old.length || newText === old) return null;
+  const splices = [];
+  for (let i = 0; i < old.length; i++) {
+    if (old[i] === newText[i]) continue;
+    const span = info.spans[i];
+    if (!span || !isCheckChar(old[i]) || !isCheckChar(newText[i])) return null;
+    splices.push({ start: span[0], end: span[1], text: newText[i] });
+  }
+  return splices;
 }
 
 function paraSplices(xml, pel, info, newText) {
