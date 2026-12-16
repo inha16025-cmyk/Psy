@@ -425,7 +425,7 @@ function encodeText(s, tabMarkup) {
     } else if (ch === '\n') { flush(); out += '<hp:lineBreak/>'; }
     else if (ch === ' ') { flush(); out += '<hp:nbSpace/>'; }
     else if (ch === '　') { flush(); out += '<hp:fwSpace/>'; }
-    else if (ch !== '\r') buf += ch;
+    else if (ch >= ' ') buf += ch;
   }
   flush();
   return out;

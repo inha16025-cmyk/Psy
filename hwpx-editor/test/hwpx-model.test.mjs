@@ -147,3 +147,10 @@ test('empty top-level lines are shown so they can be typed into', () => {
   const xml = sectionXml(p(run(t('a'))), p(run(null)), p(run(t('b'))));
   assert.deepEqual(texts(xml), ['a', '', 'b']);
 });
+
+test('control characters from pasted text are dropped so XML stays valid', () => {
+  const xml = sectionXml(p(run(t('a'))));
+  const [a] = paras(buildSection(xml, 0));
+  const out = edit(xml, [[a.id, 'x\u0001y\u000Bz\r']]);
+  assert.ok(out.includes('<hp:t>xyz</hp:t>'));
+});
